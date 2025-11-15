@@ -137,20 +137,20 @@ Quick start
 ```bash
 python3 -m venv venv
 source venv/bin/activate
-pip install -r requirements.txt
+pip3 install -r requirements.txt
 ```
 
 2. Run the GUI simulator (small example):
 
 ```bash
-python -m main --num-cars 200 --headless False
+python3 -m main --num-cars 200 --headless False
 ```
 
 3. Run a larger headless simulation to generate data and train a model:
 
 ```bash
-python -m main --num-cars 20000 --headless True --save-data data/sim_data.csv
-python -m model --train --data data/sim_data.csv --out models/model.joblib
+python3 -m main --num-cars 20000 --headless True --save-data data/sim_data.csv
+python3 -m model --train --data data/sim_data.csv --out models/model.joblib
 ```
 
 Notes & tips

@@ -127,9 +127,9 @@ class Simulator:
         # respawn behavior: 'avoid_active' (default), 'exploit_best' (assign best path), 'random_unique'
         self.respawn_policy = respawn_policy
         self.respawn_mutation = float(respawn_mutation)
-    # best recorded path (highest progress seen so far) for 'exploit_recorded_best' policy
-    self.best_path = None
-    self.best_progress = -1.0
+        # best recorded path (highest progress seen so far) for 'exploit_recorded_best' policy
+        self.best_path = None
+        self.best_progress = -1.0
         self._init_cars()
 
     def _gen_track(self) -> Track:

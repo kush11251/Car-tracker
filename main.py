@@ -21,10 +21,16 @@ def main():
     parser.add_argument('--steps', type=int, default=500, help='simulation steps')
     parser.add_argument('--headless', action='store_true', help='run without GUI')
     parser.add_argument('--save-data', type=str, default=None, help='path to CSV to append results')
+    parser.add_argument('--steer-gain', type=float, default=0.25, help='steering responsiveness for cars')
+    parser.add_argument('--path-length', type=int, default=30, help='length of steering command sequences')
+    parser.add_argument('--speed', type=float, default=2.0, help='movement speed of cars')
     args = parser.parse_args()
 
     ensure_dirs()
-    sim = Simulator(num_cars=args.num_cars)
+    sim = Simulator(num_cars=args.num_cars, steer_gain=args.steer_gain, path_length=args.path_length)
+    # set car speed if customized
+    for c in sim.cars:
+        c.speed = args.speed
 
     if args.headless:
         sim.run(steps=args.steps, headless=True, out_csv=args.save_data)

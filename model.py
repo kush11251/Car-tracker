@@ -38,7 +38,13 @@ def train(data_csv: str, out_model: str = 'models/model.joblib'):
         df = pd.read_csv(data_csv)
     except FileNotFoundError:
         raise SystemExit(f"Data file not found: {data_csv}\nRun the simulator first to generate data (e.g. `python -m main --num-cars 20000 --headless True --save-data data/sim_data.csv`)" )
+    # ensure dataset contains both success/crash classes
+    if 'success' not in df.columns:
+        # create success label from crashed if missing
+        df['success'] = (df.get('crashed', 0) == 0).astype(int)
     X, y = build_features(df)
+    if len(set(y.tolist())) < 2:
+        raise SystemExit(f"Training requires at least two classes in data (both success and crash). Found classes: {set(y.tolist())}. Try generating more diverse simulation data.")
     X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=1)
     clf = RandomForestClassifier(n_estimators=50, random_state=1, n_jobs=-1)
     clf.fit(X_train, y_train)

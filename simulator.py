@@ -29,6 +29,40 @@ class Track:
     center: List[Vector]
     width: float = 40.0
 
+    def total_length(self) -> float:
+        s = 0.0
+        for i in range(len(self.center) - 1):
+            s += dist(self.center[i], self.center[i + 1])
+        return s
+
+    def progress_along(self, p: Vector) -> float:
+        # returns progress in [0,1] along the polyline where 0=start, 1=end
+        best_t = 0.0
+        best_len = 0.0
+        cum = 0.0
+        for i in range(len(self.center) - 1):
+            a = self.center[i]
+            b = self.center[i + 1]
+            ax, ay = a
+            bx, by = b
+            dx, dy = bx - ax, by - ay
+            seg_len = math.hypot(dx, dy)
+            if seg_len == 0:
+                continue
+            t = ((p[0] - ax) * dx + (p[1] - ay) * dy) / (seg_len * seg_len)
+            t = max(0.0, min(1.0, t))
+            proj = (ax + dx * t, ay + dy * t)
+            d = dist(p, proj)
+            # choose projection with smallest lateral distance
+            if i == 0 or d < best_len:
+                best_len = d
+                best_t = cum + seg_len * t
+            cum += seg_len
+        total = self.total_length()
+        if total == 0:
+            return 0.0
+        return max(0.0, min(1.0, best_t / total))
+
     def closest_distance(self, p: Vector) -> float:
         # compute distance from p to polyline center
         best = float("inf")
@@ -60,14 +94,14 @@ class Car:
     alive: bool = True
     step_idx: int = 0
     steps_taken: int = 0
-    steer_gain: float = 0.25
+    steer_gain: float = 0.0005
 
     def step(self):
         if not self.alive:
             return
-    # steering affects heading incrementally; steer_gain controls responsiveness
-    steer = self.path[self.step_idx % len(self.path)]
-    self.heading += steer * self.steer_gain
+        # steering affects heading incrementally; steer_gain controls responsiveness
+        steer = self.path[self.step_idx % len(self.path)]
+        self.heading += steer * self.steer_gain
         dx = math.cos(self.heading) * self.speed
         dy = math.sin(self.heading) * self.speed
         self.pos = (self.pos[0] + dx, self.pos[1] + dy)
@@ -97,25 +131,29 @@ class Simulator:
         points = [(50, h // 2), (w // 3, h // 4), (2 * w // 3, 3 * h // 4), (w - 50, h // 2)]
         return Track(center=points, width=40.0)
 
-    def _random_path(self, length: Optional[int] = None) -> Tuple[int, ...]:
-        # generate a random steering sequence not already used
+    def _random_path(self, length: Optional[int] = None, avoid: Optional[set] = None) -> Tuple[int, ...]:
+        # generate a random steering sequence avoiding any in `avoid`
         length = length if length is not None else self.path_length
+        avoid = avoid or set()
         tries = 0
         while True:
             path = tuple(random.choices(self.path_choices, k=length))
-            if path not in self.used_paths:
+            if path not in avoid:
+                # track used paths for diagnostics but allow reuse across time
                 self.used_paths.add(path)
                 return path
             tries += 1
             if tries > 10000:
-                # fallback: allow reuse if the unique-space is exhausted (shouldn't happen normally)
+                # fallback: return last generated path
                 return path
 
     def _init_cars(self):
         start = self.track.center[0]
         heading = math.atan2(self.track.center[1][1] - start[1], self.track.center[1][0] - start[0])
         for i in range(self.num_cars):
-            path = self._random_path()
+            # ensure initial active paths are unique among cars
+            avoid = {c.path for c in self.cars}
+            path = self._random_path(avoid=avoid)
             # add slight random offset so cars don't overlap exactly
             jitter = (random.uniform(-5, 5), random.uniform(-5, 5))
             pos = (start[0] + jitter[0], start[1] + jitter[1])
@@ -125,8 +163,9 @@ class Simulator:
     def step(self):
         for car in self.cars:
             if not car.alive:
-                # assign new unique path and respawn at start
-                car.path = self._random_path()
+                # assign new path avoiding those currently active so duplicates don't happen immediately
+                avoid = {c.path for c in self.cars if c.alive}
+                car.path = self._random_path(avoid=avoid)
                 car.pos = self.track.center[0]
                 car.heading = math.atan2(self.track.center[1][1] - car.pos[1], self.track.center[1][0] - car.pos[0])
                 car.alive = True
@@ -136,15 +175,33 @@ class Simulator:
 
             car.step()
             d = self.track.closest_distance(car.pos)
-            if d > self.track.width:
+            # check for success (reached end) first
+            end_point = self.track.center[-1]
+            dist_to_end = dist(car.pos, end_point)
+            progress = self.track.progress_along(car.pos)
+            if progress >= 0.99 or dist_to_end < self.track.width * 0.6:
+                # success: reached near the end
+                car.alive = False
+                record = {
+                    "car_id": car.id,
+                    "path": ",".join(map(str, car.path)),
+                    "steps": car.steps_taken,
+                    "crashed": 0,
+                    "success": 1,
+                    "progress": progress,
+                    "track_width": self.track.width,
+                }
+                self.data.append(record)
+            elif d > self.track.width:
                 # crashed
                 car.alive = False
-                # record crash data
                 record = {
                     "car_id": car.id,
                     "path": ",".join(map(str, car.path)),
                     "steps": car.steps_taken,
                     "crashed": 1,
+                    "success": 0,
+                    "progress": progress,
                     "track_width": self.track.width,
                 }
                 self.data.append(record)

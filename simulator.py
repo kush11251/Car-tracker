@@ -123,10 +123,13 @@ class Simulator:
         # steering and path generation parameters
         self.steer_gain = steer_gain
         self.path_length = path_length
-    self.path_choices = path_choices if path_choices is not None else (-2, -1, 0, 1, 2)
-    # respawn behavior: 'avoid_active' (default), 'exploit_best' (assign best path), 'random_unique'
-    self.respawn_policy = respawn_policy
-    self.respawn_mutation = float(respawn_mutation)
+        self.path_choices = path_choices if path_choices is not None else (-2, -1, 0, 1, 2)
+        # respawn behavior: 'avoid_active' (default), 'exploit_best' (assign best path), 'random_unique'
+        self.respawn_policy = respawn_policy
+        self.respawn_mutation = float(respawn_mutation)
+    # best recorded path (highest progress seen so far) for 'exploit_recorded_best' policy
+    self.best_path = None
+    self.best_progress = -1.0
         self._init_cars()
 
     def _gen_track(self) -> Track:
@@ -174,23 +177,31 @@ class Simulator:
                 elif self.respawn_policy == 'random_unique':
                     car.path = self._random_path()
                 elif self.respawn_policy == 'exploit_best':
-                    # find the car with the maximum progress and reuse its path (optionally mutate)
-                    best = None
-                    best_prog = -1.0
-                    for c in self.cars:
-                        prog = self.track.progress_along(c.pos)
-                        if prog > best_prog:
-                            best_prog = prog
-                            best = c
-                    if best is not None and best.path is not None:
-                        new_path = list(best.path)
-                        # mutation: randomly change a few commands if mutation rate > 0
+                    # Prefer the best recorded path (historical best_progress). If none, fall back to best alive car.
+                    if self.best_path is not None:
+                        new_path = list(self.best_path)
                         if self.respawn_mutation > 0 and random.random() < self.respawn_mutation:
                             idx = random.randrange(len(new_path))
                             new_path[idx] = random.choice(self.path_choices)
                         car.path = tuple(new_path)
                     else:
-                        car.path = self._random_path(avoid=avoid)
+                        # find the car with the maximum progress and reuse its path (optionally mutate)
+                        best = None
+                        best_prog = -1.0
+                        for c in self.cars:
+                            prog = self.track.progress_along(c.pos)
+                            if prog > best_prog:
+                                best_prog = prog
+                                best = c
+                        if best is not None and best.path is not None:
+                            new_path = list(best.path)
+                            # mutation: randomly change a few commands if mutation rate > 0
+                            if self.respawn_mutation > 0 and random.random() < self.respawn_mutation:
+                                idx = random.randrange(len(new_path))
+                                new_path[idx] = random.choice(self.path_choices)
+                            car.path = tuple(new_path)
+                        else:
+                            car.path = self._random_path(avoid=avoid)
                 else:
                     # fallback
                     car.path = self._random_path(avoid=avoid)
@@ -220,6 +231,10 @@ class Simulator:
                     "track_width": self.track.width,
                 }
                 self.data.append(record)
+                # update best recorded path if this is the furthest progress seen
+                if progress > self.best_progress:
+                    self.best_progress = progress
+                    self.best_path = car.path
             elif d > self.track.width:
                 # crashed
                 car.alive = False
@@ -233,6 +248,10 @@ class Simulator:
                     "track_width": self.track.width,
                 }
                 self.data.append(record)
+                # also update best progress if this crash made more progress than previous best
+                if progress > self.best_progress:
+                    self.best_progress = progress
+                    self.best_path = car.path
 
         # occasional diagnostics: detect duplicate active paths (low-frequency to avoid overhead)
         if random.random() < 0.02:  # ~2% of steps

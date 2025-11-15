@@ -111,7 +111,8 @@ class Car:
 
 class Simulator:
     def __init__(self, num_cars: int = 1000, track: Optional[Track] = None, seed: int = 1,
-                 steer_gain: float = 0.25, path_length: int = 30, path_choices: Optional[Tuple[int, ...]] = None):
+                 steer_gain: float = 0.25, path_length: int = 30, path_choices: Optional[Tuple[int, ...]] = None,
+                 respawn_policy: str = 'avoid_active', respawn_mutation: float = 0.0):
         random.seed(seed)
         np.random.seed(seed)
         self.num_cars = num_cars
@@ -122,7 +123,10 @@ class Simulator:
         # steering and path generation parameters
         self.steer_gain = steer_gain
         self.path_length = path_length
-        self.path_choices = path_choices if path_choices is not None else (-2, -1, 0, 1, 2)
+    self.path_choices = path_choices if path_choices is not None else (-2, -1, 0, 1, 2)
+    # respawn behavior: 'avoid_active' (default), 'exploit_best' (assign best path), 'random_unique'
+    self.respawn_policy = respawn_policy
+    self.respawn_mutation = float(respawn_mutation)
         self._init_cars()
 
     def _gen_track(self) -> Track:
@@ -163,9 +167,33 @@ class Simulator:
     def step(self):
         for car in self.cars:
             if not car.alive:
-                # assign new path avoiding those currently active so duplicates don't happen immediately
+                # assign new path according to respawn policy
                 avoid = {c.path for c in self.cars if c.alive}
-                car.path = self._random_path(avoid=avoid)
+                if self.respawn_policy == 'avoid_active':
+                    car.path = self._random_path(avoid=avoid)
+                elif self.respawn_policy == 'random_unique':
+                    car.path = self._random_path()
+                elif self.respawn_policy == 'exploit_best':
+                    # find the car with the maximum progress and reuse its path (optionally mutate)
+                    best = None
+                    best_prog = -1.0
+                    for c in self.cars:
+                        prog = self.track.progress_along(c.pos)
+                        if prog > best_prog:
+                            best_prog = prog
+                            best = c
+                    if best is not None and best.path is not None:
+                        new_path = list(best.path)
+                        # mutation: randomly change a few commands if mutation rate > 0
+                        if self.respawn_mutation > 0 and random.random() < self.respawn_mutation:
+                            idx = random.randrange(len(new_path))
+                            new_path[idx] = random.choice(self.path_choices)
+                        car.path = tuple(new_path)
+                    else:
+                        car.path = self._random_path(avoid=avoid)
+                else:
+                    # fallback
+                    car.path = self._random_path(avoid=avoid)
                 car.pos = self.track.center[0]
                 car.heading = math.atan2(self.track.center[1][1] - car.pos[1], self.track.center[1][0] - car.pos[0])
                 car.alive = True

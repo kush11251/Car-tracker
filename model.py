@@ -11,6 +11,8 @@ import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import classification_report
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import mean_squared_error, r2_score
 
 
 def featurize_row(path_str: str, track_width: float):
@@ -43,15 +45,29 @@ def train(data_csv: str, out_model: str = 'models/model.joblib'):
         # create success label from crashed if missing
         df['success'] = (df.get('crashed', 0) == 0).astype(int)
     X, y = build_features(df)
-    if len(set(y.tolist())) < 2:
-        raise SystemExit(f"Training requires at least two classes in data (both success and crash). Found classes: {set(y.tolist())}. Try generating more diverse simulation data.")
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=1)
-    clf = RandomForestClassifier(n_estimators=50, random_state=1, n_jobs=-1)
-    clf.fit(X_train, y_train)
-    preds = clf.predict(X_test)
-    print(classification_report(y_test, preds))
-    joblib.dump(clf, out_model)
-    print(f"Model saved to {out_model}")
+    if len(set(y.tolist())) >= 2:
+        # classification
+        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=1)
+        clf = RandomForestClassifier(n_estimators=50, random_state=1, n_jobs=-1)
+        clf.fit(X_train, y_train)
+        preds = clf.predict(X_test)
+        print(classification_report(y_test, preds))
+        joblib.dump({'model': clf, 'type': 'classifier'}, out_model)
+        print(f"Classifier model saved to {out_model}")
+    else:
+        # only one class present: train a regressor to predict progress/steps
+        target_col = 'progress' if 'progress' in df.columns else 'steps'
+        print(f"Only one class found in labels; training regressor on '{target_col}' instead.")
+        y_reg = df[target_col].values
+        X_train, X_test, y_train, y_test = train_test_split(X, y_reg, test_size=0.2, random_state=1)
+        reg = RandomForestRegressor(n_estimators=50, random_state=1, n_jobs=-1)
+        reg.fit(X_train, y_train)
+        preds = reg.predict(X_test)
+        print("Regression metrics:")
+        print(f"MSE: {mean_squared_error(y_test, preds):.4f}")
+        print(f"R2: {r2_score(y_test, preds):.4f}")
+        joblib.dump({'model': reg, 'type': 'regressor', 'target': target_col}, out_model)
+        print(f"Regressor model saved to {out_model}")
 
 
 def main():

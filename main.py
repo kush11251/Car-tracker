@@ -24,10 +24,13 @@ def main():
     parser.add_argument('--steer-gain', type=float, default=0.25, help='steering responsiveness for cars')
     parser.add_argument('--path-length', type=int, default=30, help='length of steering command sequences')
     parser.add_argument('--speed', type=float, default=2.0, help='movement speed of cars')
+    parser.add_argument('--respawn-policy', type=str, default='avoid_active', help="respawn path policy: avoid_active|random_unique|exploit_best")
+    parser.add_argument('--respawn-mutation', type=float, default=0.0, help='probability to mutate exploited path on respawn')
     args = parser.parse_args()
 
     ensure_dirs()
-    sim = Simulator(num_cars=args.num_cars, steer_gain=args.steer_gain, path_length=args.path_length)
+    sim = Simulator(num_cars=args.num_cars, steer_gain=args.steer_gain, path_length=args.path_length,
+                    respawn_policy=args.respawn_policy, respawn_mutation=args.respawn_mutation)
     # set car speed if customized
     for c in sim.cars:
         c.speed = args.speed

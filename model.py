@@ -34,7 +34,10 @@ def build_features(df: pd.DataFrame):
 
 
 def train(data_csv: str, out_model: str = 'models/model.joblib'):
-    df = pd.read_csv(data_csv)
+    try:
+        df = pd.read_csv(data_csv)
+    except FileNotFoundError:
+        raise SystemExit(f"Data file not found: {data_csv}\nRun the simulator first to generate data (e.g. `python -m main --num-cars 20000 --headless True --save-data data/sim_data.csv`)" )
     X, y = build_features(df)
     X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=1)
     clf = RandomForestClassifier(n_estimators=50, random_state=1, n_jobs=-1)

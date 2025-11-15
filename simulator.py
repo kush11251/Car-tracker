@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 from typing import List, Tuple, Dict, Optional
 
 import numpy as np
-import pandas as pd
 
 Vector = Tuple[float, float]
 
@@ -61,13 +60,14 @@ class Car:
     alive: bool = True
     step_idx: int = 0
     steps_taken: int = 0
+    steer_gain: float = 0.25
 
     def step(self):
         if not self.alive:
             return
-        # steering affects heading incrementally
-        steer = self.path[self.step_idx % len(self.path)]
-        self.heading += steer * 0.08
+    # steering affects heading incrementally; steer_gain controls responsiveness
+    steer = self.path[self.step_idx % len(self.path)]
+    self.heading += steer * self.steer_gain
         dx = math.cos(self.heading) * self.speed
         dy = math.sin(self.heading) * self.speed
         self.pos = (self.pos[0] + dx, self.pos[1] + dy)
@@ -76,7 +76,8 @@ class Car:
 
 
 class Simulator:
-    def __init__(self, num_cars: int = 1000, track: Optional[Track] = None, seed: int = 1):
+    def __init__(self, num_cars: int = 1000, track: Optional[Track] = None, seed: int = 1,
+                 steer_gain: float = 0.25, path_length: int = 30, path_choices: Optional[Tuple[int, ...]] = None):
         random.seed(seed)
         np.random.seed(seed)
         self.num_cars = num_cars
@@ -84,6 +85,10 @@ class Simulator:
         self.cars: List[Car] = []
         self.used_paths = set()
         self.data = []  # list of dicts to save
+        # steering and path generation parameters
+        self.steer_gain = steer_gain
+        self.path_length = path_length
+        self.path_choices = path_choices if path_choices is not None else (-2, -1, 0, 1, 2)
         self._init_cars()
 
     def _gen_track(self) -> Track:
@@ -92,11 +97,18 @@ class Simulator:
         points = [(50, h // 2), (w // 3, h // 4), (2 * w // 3, 3 * h // 4), (w - 50, h // 2)]
         return Track(center=points, width=40.0)
 
-    def _random_path(self, length: int = 20) -> Tuple[int, ...]:
+    def _random_path(self, length: Optional[int] = None) -> Tuple[int, ...]:
+        # generate a random steering sequence not already used
+        length = length if length is not None else self.path_length
+        tries = 0
         while True:
-            path = tuple(random.choices([-1, 0, 1], k=length))
+            path = tuple(random.choices(self.path_choices, k=length))
             if path not in self.used_paths:
                 self.used_paths.add(path)
+                return path
+            tries += 1
+            if tries > 10000:
+                # fallback: allow reuse if the unique-space is exhausted (shouldn't happen normally)
                 return path
 
     def _init_cars(self):
@@ -107,7 +119,7 @@ class Simulator:
             # add slight random offset so cars don't overlap exactly
             jitter = (random.uniform(-5, 5), random.uniform(-5, 5))
             pos = (start[0] + jitter[0], start[1] + jitter[1])
-            car = Car(id=i, path=path, pos=pos, heading=heading)
+            car = Car(id=i, path=path, pos=pos, heading=heading, steer_gain=self.steer_gain)
             self.cars.append(car)
 
     def step(self):
@@ -137,6 +149,15 @@ class Simulator:
                 }
                 self.data.append(record)
 
+        # occasional diagnostics: detect duplicate active paths (low-frequency to avoid overhead)
+        if random.random() < 0.02:  # ~2% of steps
+            active_paths = [c.path for c in self.cars if c.alive]
+            if len(active_paths) != len(set(active_paths)):
+                # log a brief diagnostic showing counts
+                total = len(active_paths)
+                unique = len(set(active_paths))
+                print(f"[simulator] WARNING: duplicate active paths detected: {total - unique} duplicates among {total} active cars")
+
     def run(self, steps: int = 1000, headless: bool = True, save_every: int = 10000, out_csv: Optional[str] = None):
         for s in range(steps):
             self.step()
@@ -148,7 +169,10 @@ class Simulator:
     def save_data(self, out_csv: str):
         if not self.data:
             return
+        # import pandas lazily to avoid hard dependency at module import time
+        import pandas as pd
+        import os
         df = pd.DataFrame(self.data)
         # append mode
-        header = not __import__("os").path.exists(out_csv)
+        header = not os.path.exists(out_csv)
         df.to_csv(out_csv, mode="a", index=False, header=header)

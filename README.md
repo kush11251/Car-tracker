@@ -9,7 +9,7 @@
 
 ## Overview
 
-This project simulates many simple cars following steering sequences on a procedurally-defined track. It includes a Pygame GUI for visualization, a headless mode to run large simulations and save data, and a small ML pipeline (RandomForest) to learn from saved runs.
+This project simulates many simple cars following steering sequences on a procedurally-defined track. It includes a Pygame GUI for visualization, a headless mode to run large simulations and save data, a small ML pipeline (RandomForest) to learn from saved runs, and a prediction engine to find optimal paths on new tracks.
 
 ## Quick ASCII graphic
 
@@ -22,10 +22,11 @@ This project simulates many simple cars following steering sequences on a proced
 
 ## Features
 
-- Pygame GUI to watch cars move on the track and a small stats overlay.
-- Headless runner for large-scale simulation and CSV export.
-- Configurable respawn policies (avoid duplicates, exploit best path, random unique) with optional mutation.
-- ML pipeline: trains classifier when both success/crash present; falls back to a regressor on progress/steps otherwise.
+- **Simulator**: Pygame GUI for visualization, headless mode for large-scale runs.
+- **Data pipeline**: Save crash/success events to CSV, explore simulation data.
+- **Training**: RandomForest classifier (when both success/crash present) or regressor (for progress prediction).
+- **Prediction**: Generate new tracks, sample steering paths, score with trained model, find optimal paths.
+- **Respawn policies**: Avoid duplicates, random unique, or exploit best path with optional mutation.
 
 ## Installation
 
@@ -35,133 +36,170 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-## CLI parameters (all)
+## Workflow: Simulate → Train → Predict
 
-Run `python -m main --help` to see them live. Summary below:
+### 1. Run Simulation (Generate Training Data)
+
+Small GUI run (interactive):
+```bash
+python3 -m main --num-cars 200 --steps 2000
+```
+
+Headless simulation to generate large dataset:
+```bash
+python3 -m main --num-cars 20000 --steps 5000 --headless --save-data data/sim_data.csv
+```
+
+Exploit-best respawn with mutation (recommended for learning):
+```bash
+python3 -m main --num-cars 120 --steps 800 --headless \
+  --steer-gain 0.35 --path-length 40 --speed 1.2 \
+  --respawn-policy exploit_best --respawn-mutation 0.05 \
+  --save-data data/sim_data_train.csv
+```
+
+### 2. Train Model on Collected Data
+
+```bash
+python3 -m model --train --data data/sim_data_train.csv --out models/model.joblib
+```
+
+The trainer automatically selects:
+- **Classifier** if data contains both success and crash labels.
+- **Regressor** if data contains only one class (e.g., only crashes). Falls back to predicting progress/steps.
+
+### 3. Predict Best Path on New Track
+
+Find the best steering sequence on a randomly generated new track by sampling 500 candidate paths:
+
+```bash
+python3 -m predict --model models/model.joblib --num-candidates 500 --path-length 40
+```
+
+With verification (run simulation to test the predicted best path):
+
+```bash
+python3 -m predict --model models/model.joblib \
+  --num-candidates 500 \
+  --path-length 40 \
+  --verify \
+  --verify-runs 5
+```
+
+For more thorough search (slower but better results):
+
+```bash
+python3 -m predict --model models/model.joblib --num-candidates 2000 --path-length 40 --verify --verify-runs 10
+```
+
+## CLI Parameters — main.py
 
 - `--num-cars` (int, default 500): number of concurrent cars.
 - `--steps` (int, default 500): number of simulation steps.
 - `--headless` (flag): run without GUI (recommended for large runs).
 - `--save-data` (str): path to append simulation event CSV (e.g., `data/sim_data.csv`).
-- `--steer-gain` (float, default 0.25): steering responsiveness multiplier.
+- `--steer-gain` (float, default 0.25): steering responsiveness multiplier. Increase to make cars steer more sharply.
 - `--path-length` (int, default 30): length of generated steering sequences.
-- `--speed` (float, default 2.0): car speed; reduce to make turns easier.
-- `--respawn-policy` (str, default `avoid_active`): `avoid_active|random_unique|exploit_best`.
-- `--respawn-mutation` (float, default 0.0): probability to mutate an exploited path when using `exploit_best`.
+- `--speed` (float, default 2.0): car movement speed; reduce to make turns easier.
+- `--respawn-policy` (str, default `avoid_active`): How to assign new paths when cars respawn:
+  - `avoid_active`: pick a random path avoiding currently active paths (reduces immediate duplicates).
+  - `random_unique`: pick a new random path (no avoidance).
+  - `exploit_best`: copy the historically best path observed, with optional mutation.
+- `--respawn-mutation` (float, default 0.0): probability to mutate an exploited path (0.0–1.0). Only used with `exploit_best`.
 
-## Examples
+## CLI Parameters — predict.py
 
-Small GUI run:
+- `--model` (str, default `models/model.joblib`): path to trained model.
+- `--num-candidates` (int, default 1000): number of steering paths to sample and score.
+- `--path-length` (int, default 40): length of steering sequences to generate.
+- `--verify` (flag): run a simulation with the best path found to verify performance.
+- `--verify-runs` (int, default 5): number of cars to run in verification simulation.
 
-```bash
-python -m main --num-cars 200 --steps 2000
-```
+## GUI Controls
 
-Headless simulation (save data):
+- **Space**: pause/unpause
+- **Esc**: exit
 
-```bash
-python -m main --num-cars 20000 --steps 5000 --headless --save-data data/sim_data.csv
-```
+Cars are drawn as small circles colored by progress (blue → green approaching finish). Dead cars are red. For very large N, use headless mode.
 
-Exploit-best respawn with slight mutation (recommended to balance exploration/exploitation):
+## Model Training Details
 
-```bash
-python -m main --num-cars 120 --steps 800 --headless \
-  --steer-gain 0.35 --path-length 40 --speed 1.2 \
-  --respawn-policy exploit_best --respawn-mutation 0.05 \
-  --save-data data/sim_data_test.csv
-```
+**Classifier** (when both success and crash present):
+- Trains RandomForest to predict binary success/failure.
+- Features: steering histogram (left, straight, right counts) + track width.
 
-Train model (auto chooses classifier vs regressor):
+**Regressor** (when only one class):
+- Trains RandomForest to predict progress (0–1) or steps.
+- Allows meaningful predictions even without success labels.
+- Metrics printed: MSE, R².
 
-```bash
-python -m model --train --data data/sim_data.csv --out models/model.joblib
-```
+## Prediction Workflow
 
-## Model behavior
+1. Loads a trained model (classifier or regressor).
+2. Generates a new random track with random waypoints.
+3. Samples N candidate steering paths (default 500–2000).
+4. Featurizes each path (steering histogram + track width).
+5. Scores each with the model.
+6. Returns the path with highest score.
+7. **Optional**: Runs a verification simulation to test the best path on the new track.
 
-- If both `success` and `crashed` labels are present the trainer builds a RandomForest classifier.
-- If only one class exists (e.g., only crashes), the trainer falls back to a RandomForest regressor trained on `progress` (or `steps`). This ensures a model file is produced for analysis even when no successes exist yet.
+## Tips for Better Results
 
-## GUI controls
+1. **More training data**: Collect simulation runs on the original track with different parameters. More diverse data → better generalization.
+2. **Tune parameters**: Lower `--speed`, increase `--steer-gain`, longer `--path-length` for tighter control.
+3. **Exploit-best respawn**: Use `--respawn-policy exploit_best` with small mutation (e.g., 0.05) to discover good paths.
+4. **Closed-loop controller**: Consider implementing steering toward track centerline (look-ahead point) for dramatic improvement in completion rates. I can add this if desired.
+5. **Multi-track training**: Train on data from multiple track shapes to improve generalization to new tracks.
 
-- Space: pause/unpause
-- Esc: exit
+## Files in This Repository
 
-GUI notes: cars are drawn as small circles colored by progress (blue→green). Dead cars are red. For many cars prefer headless.
+- `simulator.py` — Track, Car, Simulator classes; simulation loop.
+- `gui.py` — Pygame visualization with car sprites and stats overlay.
+- `model.py` — Featurization, training, classifier/regressor selection.
+- `main.py` — CLI entry point wiring parameters to simulator and GUI.
+- `predict.py` — New track generation, path sampling, scoring, and best-path finding.
+- `requirements.txt` — Python package dependencies.
+- `data/` — recommended folder to store CSV simulation runs.
+- `models/` — recommended folder to store trained joblib models.
 
-## Tips to get meaningful success labels
+## Performance Notes
 
-1. Use a closed-loop controller: steering toward a lookahead point on the track centerline dramatically increases completion rates. I can add this if you want.
-2. Tune parameters: reduce `--speed` and increase `--steer-gain` for better handling on curves.
-3. Use `--respawn-policy exploit_best` with small `--respawn-mutation` (e.g., 0.05) to exploit good paths while maintaining diversity.
-
-## Files in this repo
-
-- `simulator.py` — Track, Car, Simulator.
-- `gui.py` — Pygame visualization.
-- `model.py` — Featurization and training utilities.
-- `main.py` — CLI wiring.
-- `requirements.txt` — dependencies.
-
-## Performance
-
-- Rendering many cars is expensive. For very large experiments run headless.
-- Simulation loop is pure Python; for extremely large N consider vectorization or numba.
+- **Rendering**: Drawing many cars is CPU/GPU intensive. For very large experiments use `--headless`.
+- **Simulation**: Python loops over many cars; for extremely large N (20k+) consider vectorization or Cython/Numba.
+- **Prediction**: Sampling 2000 paths is fast (~1 second) but prediction scales linearly with candidate count.
 
 ## Repository
 
-The repo has a `develop` branch created at initialization. Use feature branches and PRs.
+The repo is initialized with a `develop` branch. Create feature branches and open PRs against `develop`.
 
-## Next steps I can implement
+## Example Workflow
 
-- Closed-loop steering controller (recommended) to increase successes.
-- Persist best paths between runs, add exploit-rate parameter, or improve GUI overlays (highlighting best paths).
+```bash
+# 1. Generate training data (exploit good paths)
+python3 -m main --num-cars 100 --steps 1000 --headless \
+  --steer-gain 0.35 --path-length 40 --speed 1.2 \
+  --respawn-policy exploit_best --respawn-mutation 0.05 \
+  --save-data data/training.csv
+
+# 2. Train model
+python3 -m model --train --data data/training.csv --out models/my_model.joblib
+
+# 3. Predict best path on new track + verify
+python3 -m predict --model models/my_model.joblib \
+  --num-candidates 1000 \
+  --path-length 40 \
+  --verify \
+  --verify-runs 10
+```
+
+## Future Enhancements
+
+- Closed-loop steering controller (steer toward look-ahead point on track).
+- Genetic algorithm to evolve paths (better than random sampling).
+- Training on multiple track shapes for better generalization.
+- Interactive GUI to visualize candidate paths and scores during prediction.
+- Exploit-rate knob: only respawn exploit_best a fraction of the time.
 
 ## License
 
-MIT
-Car Tracker 2 — Simple Car Simulator, Visualizer, Dataset & Model
-
-This project simulates many simple cars driving on procedurally-generated tracks, visualizes them with a GUI, saves simulation data, and trains a model to predict path success on new tracks.
-
-Features
-- Pygame-based GUI that draws the track and all cars (as pixels) and shows basic stats.
-- Simulator that runs many cars concurrently and ensures each crashed car receives a unique path not used by any other car.
-- Stores simulation data (CSV) and trains a RandomForest model to predict success on new tracks.
-
-Quick start
-
-1. Create a virtual environment and install dependencies:
-
-```bash
-python3 -m venv venv
-source venv/bin/activate
-pip3 install -r requirements.txt
-```
-
-2. Run the GUI simulator (small example):
-
-```bash
-python3 -m main --num-cars 200 --headless False
-```
-
-3. Run a larger headless simulation to generate data and train a model:
-
-```bash
-python3 -m main --num-cars 20000 --headless True --save-data data/sim_data.csv
-python3 -m model --train --data data/sim_data.csv --out models/model.joblib
-```
-
-Notes & tips
-- Rendering 20,000 moving sprites can be heavy; headless mode runs the full simulation but skips rendering. GUI draws cars as single pixels for performance.
-- The model predicts a binary success/failure label for a path on a given track. It uses simple aggregated features (path steering histogram + basic track stats).
-
-Files of interest
-- `simulator.py` — track, car, and simulator logic.
-- `gui.py` — pygame visualization and controls.
-- `model.py` — dataset utilities and training/prediction functions.
-- `main.py` — entrypoint to run simulation (headless or GUI).
-
-License
 MIT

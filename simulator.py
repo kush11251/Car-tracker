@@ -29,6 +29,40 @@ class Track:
     center: List[Vector]
     width: float = 40.0
 
+    def start_line(self) -> Tuple[Vector, Vector]:
+        """Returns (p1, p2) perpendicular to track at start, extending ±width."""
+        if len(self.center) < 2:
+            return ((0, 0), (0, 0))
+        p = self.center[0]
+        next_p = self.center[1]
+        dx, dy = next_p[0] - p[0], next_p[1] - p[1]
+        length = math.hypot(dx, dy)
+        if length == 0:
+            return (p, p)
+        # perpendicular direction
+        px, py = -dy / length, dx / length
+        return (
+            (p[0] - px * self.width, p[1] - py * self.width),
+            (p[0] + px * self.width, p[1] + py * self.width)
+        )
+
+    def finish_line(self) -> Tuple[Vector, Vector]:
+        """Returns (p1, p2) perpendicular to track at finish, extending ±width."""
+        if len(self.center) < 2:
+            return ((0, 0), (0, 0))
+        p = self.center[-1]
+        prev_p = self.center[-2]
+        dx, dy = p[0] - prev_p[0], p[1] - prev_p[1]
+        length = math.hypot(dx, dy)
+        if length == 0:
+            return (p, p)
+        # perpendicular direction
+        px, py = -dy / length, dx / length
+        return (
+            (p[0] - px * self.width, p[1] - py * self.width),
+            (p[0] + px * self.width, p[1] + py * self.width)
+        )
+
     def total_length(self) -> float:
         s = 0.0
         for i in range(len(self.center) - 1):
@@ -83,6 +117,27 @@ class Track:
             best = min(best, d)
         return best
 
+    def point_crosses_line(self, p1: Vector, p2: Vector, line_p1: Vector, line_p2: Vector) -> bool:
+        """Check if line segment p1->p2 crosses the finish line (line_p1 to line_p2)."""
+        # simple: check if p2 is closer to finish line than p1
+        def dist_to_line(p: Vector, lp1: Vector, lp2: Vector) -> float:
+            x, y = p
+            x1, y1 = lp1
+            x2, y2 = lp2
+            dx, dy = x2 - x1, y2 - y1
+            if dx == 0 and dy == 0:
+                return dist(p, lp1)
+            t = ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy)
+            t = max(0, min(1, t))
+            closest = (x1 + t * dx, y1 + t * dy)
+            return dist(p, closest)
+        
+        d1 = dist_to_line(p1, line_p1, line_p2)
+        d2 = dist_to_line(p2, line_p1, line_p2)
+        # crossed if we went from far to close (within width)
+        return d1 > self.width and d2 <= self.width
+
+
 
 @dataclass
 class Car:
@@ -95,6 +150,8 @@ class Car:
     step_idx: int = 0
     steps_taken: int = 0
     steer_gain: float = 0.0005
+    prev_pos: Optional[Vector] = None  # track previous position for line crossing detection
+
 
     def step(self):
         if not self.alive:
@@ -104,6 +161,7 @@ class Car:
         self.heading += steer * self.steer_gain
         dx = math.cos(self.heading) * self.speed
         dy = math.sin(self.heading) * self.speed
+        self.prev_pos = self.pos  # save position before moving
         self.pos = (self.pos[0] + dx, self.pos[1] + dy)
         self.step_idx += 1
         self.steps_taken += 1
@@ -214,28 +272,32 @@ class Simulator:
 
             car.step()
             d = self.track.closest_distance(car.pos)
-            # check for success (reached end) first
-            end_point = self.track.center[-1]
-            dist_to_end = dist(car.pos, end_point)
             progress = self.track.progress_along(car.pos)
-            if progress >= 0.99 or dist_to_end < self.track.width * 0.6:
-                # success: reached near the end
-                car.alive = False
-                record = {
-                    "car_id": car.id,
-                    "path": ",".join(map(str, car.path)),
-                    "steps": car.steps_taken,
-                    "crashed": 0,
-                    "success": 1,
-                    "progress": progress,
-                    "track_width": self.track.width,
-                }
-                self.data.append(record)
-                # update best recorded path if this is the furthest progress seen
-                if progress > self.best_progress:
-                    self.best_progress = progress
-                    self.best_path = car.path
-            elif d > self.track.width:
+            
+            # check for finish line crossing first
+            if car.prev_pos is not None:
+                finish_line = self.track.finish_line()
+                if self.track.point_crosses_line(car.prev_pos, car.pos, finish_line[0], finish_line[1]):
+                    # finished the track!
+                    car.alive = False
+                    record = {
+                        "car_id": car.id,
+                        "path": ",".join(map(str, car.path)),
+                        "steps": car.steps_taken,
+                        "crashed": 0,
+                        "success": 1,
+                        "progress": 1.0,
+                        "track_width": self.track.width,
+                    }
+                    self.data.append(record)
+                    # update best recorded path
+                    if 1.0 > self.best_progress:
+                        self.best_progress = 1.0
+                        self.best_path = car.path
+                    continue
+            
+            # check for crash (off track)
+            if d > self.track.width:
                 # crashed
                 car.alive = False
                 record = {

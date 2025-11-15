@@ -27,6 +27,16 @@ class GUI:
         if len(pts) >= 2:
             pygame.draw.lines(self.screen, (180, 180, 180), False, pts, int(self.sim.track.width))
             pygame.draw.lines(self.screen, (80, 80, 80), False, pts, 3)
+        
+        # draw start line (green)
+        start_line = self.sim.track.start_line()
+        start_pts = [(int(start_line[0][0]), int(start_line[0][1])), (int(start_line[1][0]), int(start_line[1][1]))]
+        pygame.draw.line(self.screen, (0, 255, 0), start_pts[0], start_pts[1], 5)
+        
+        # draw finish line (red)
+        finish_line = self.sim.track.finish_line()
+        finish_pts = [(int(finish_line[0][0]), int(finish_line[0][1])), (int(finish_line[1][0]), int(finish_line[1][1]))]
+        pygame.draw.line(self.screen, (255, 0, 0), finish_pts[0], finish_pts[1], 5)
 
     def draw_cars(self):
         for car in self.sim.cars:

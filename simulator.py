@@ -97,6 +97,30 @@ class Track:
             return 0.0
         return max(0.0, min(1.0, best_t / total))
 
+    def closest_point_on_centerline(self, p: Vector) -> Vector:
+        """Returns the closest point on the centerline to position p."""
+        best_point = self.center[0]
+        best_dist = dist(p, best_point)
+        
+        for i in range(len(self.center) - 1):
+            a = self.center[i]
+            b = self.center[i + 1]
+            ax, ay = a
+            bx, by = b
+            dx, dy = bx - ax, by - ay
+            seg_len = math.hypot(dx, dy)
+            if seg_len == 0:
+                continue
+            t = ((p[0] - ax) * dx + (p[1] - ay) * dy) / (seg_len * seg_len)
+            t = max(0.0, min(1.0, t))
+            proj = (ax + dx * t, ay + dy * t)
+            d = dist(p, proj)
+            if d < best_dist:
+                best_dist = d
+                best_point = proj
+        
+        return best_point
+
     def closest_distance(self, p: Vector) -> float:
         # compute distance from p to polyline center
         best = float("inf")
@@ -149,16 +173,50 @@ class Car:
     alive: bool = True
     step_idx: int = 0
     steps_taken: int = 0
-    steer_gain: float = 0.0005
+    steer_gain: float = 0.25
     prev_pos: Optional[Vector] = None  # track previous position for line crossing detection
+    track: Optional['Track'] = None  # reference to track for closed-loop steering
 
 
     def step(self):
         if not self.alive:
             return
-        # steering affects heading incrementally; steer_gain controls responsiveness
-        steer = self.path[self.step_idx % len(self.path)]
-        self.heading += steer * self.steer_gain
+        
+        # Closed-loop steering: steer toward the centerline look-ahead point
+        if self.track is not None:
+            # Find closest point on centerline
+            closest = self.track.closest_point_on_centerline(self.pos)
+            
+            # Calculate error angle (angle to closest point)
+            dx_to_center = closest[0] - self.pos[0]
+            dy_to_center = closest[1] - self.pos[1]
+            angle_to_center = math.atan2(dy_to_center, dx_to_center)
+            
+            # Current heading angle
+            current_heading = self.heading
+            
+            # Calculate angle error (shortest turn)
+            angle_error = angle_to_center - current_heading
+            
+            # Normalize angle error to [-pi, pi]
+            while angle_error > math.pi:
+                angle_error -= 2 * math.pi
+            while angle_error < -math.pi:
+                angle_error += 2 * math.pi
+            
+            # P-controller: steer proportional to angle error
+            steer = angle_error * self.steer_gain
+            
+            # Clamp steering to reasonable range
+            steer = max(-0.5, min(0.5, steer))
+        else:
+            # Fallback to open-loop if no track reference
+            steer = self.path[self.step_idx % len(self.path)] * 0.01
+        
+        # Apply steering to heading
+        self.heading += steer
+        
+        # Move car in direction of heading
         dx = math.cos(self.heading) * self.speed
         dy = math.sin(self.heading) * self.speed
         self.prev_pos = self.pos  # save position before moving
@@ -222,7 +280,7 @@ class Simulator:
             # add slight random offset so cars don't overlap exactly
             jitter = (random.uniform(-5, 5), random.uniform(-5, 5))
             pos = (start[0] + jitter[0], start[1] + jitter[1])
-            car = Car(id=i, path=path, pos=pos, heading=heading, steer_gain=self.steer_gain)
+            car = Car(id=i, path=path, pos=pos, heading=heading, steer_gain=self.steer_gain, track=self.track)
             self.cars.append(car)
 
     def step(self):
